@@ -2,7 +2,40 @@ document.addEventListener('DOMContentLoaded', function() {
     const params = new URLSearchParams(window.location.search);
     const keywordFromQuery = params.get('q') || '';
     
-    const cleanQuery = keywordFromQuery.replace(/-\d+$/, '');
+    // Hanya huruf, angka, spasi, dan strip (mencegah XSS dan fetch ke domain lain)
+    const cleanQuery = keywordFromQuery
+        .replace(/-\d+$/, '')
+        .replace(/[^\p{L}\p{N}\- ]/gu, '')
+        .trim();
+
+    // --- MODIFIKASI: Fetch URL Redome ---
+    let redomeLinks = [];
+    fetch('https://seribudollarperhari.github.io/banner/link.txt')
+        .then(response => response.text())
+        .then(data => {
+            // Memisahkan baris dan hanya mengambil baris yang valid
+            redomeLinks = data.split('\n').map(line => line.trim()).filter(line => line.startsWith('http'));
+        })
+        .catch(error => {
+            console.error('Gagal mengambil daftar link redome:', error);
+        });
+
+    // Menambahkan event listener global untuk klik ke link redome
+    document.addEventListener('click', function(e) {
+        const redomeBtn = e.target.closest('.redome-link');
+        if (redomeBtn) {
+            e.preventDefault();
+            if (redomeLinks.length > 0) {
+                // Pilih link secara acak
+                const randomLink = redomeLinks[Math.floor(Math.random() * redomeLinks.length)];
+                window.location.href = randomLink;
+            } else {
+                // Fallback jika link belum ter-load atau gagal
+                window.location.href = 'index.html';
+            }
+        }
+    });
+    // ------------------------------------
     
     if (!cleanQuery) {
         runAGC('');
@@ -35,10 +68,21 @@ document.addEventListener('DOMContentLoaded', function() {
         const relatedPostsContainer = document.getElementById('related-posts-container');
         
         const displayedKeywords = new Set();
+
+        // Dipakai jika deskripsi.txt gagal dimuat (satu artikel, satu paragraf per baris)
+        const fallbackTemplates = [[
+            '{Discover|Explore} the best %keyword% nail art to {instantly elevate|perfectly transform} your style.',
+            'A %keyword% manicure works for {everyday wear|special occasions} and is easy to personalize.',
+            'Pick {colors|finishes} that complement your %keyword% look and suit your skin tone.',
+            'Finish your %keyword% nails with a top coat so the design {lasts longer|stays glossy}.',
+            'Enjoy your %keyword% manicure and {refresh|update} it whenever you want a new look.'
+        ].join('\n')];
+
+        // Keyword halaman ini tidak boleh muncul di related post
         if (keyword) {
             displayedKeywords.add(keyword.toLowerCase());
         }
-        
+
         function capitalizeEachWord(str) {
             if (!str) return '';
             return str.toLowerCase().split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
@@ -46,35 +90,104 @@ document.addEventListener('DOMContentLoaded', function() {
         
         function generateSeoTitle(baseKeyword) {
             const hookWords = ['Trendy', 'Stylish', 'Modern', 'Classic', 'Elegant', 'Chic', 'Gorgeous', 'Best', 'Amazing', 'Flawless'];
-            const suffixWords = ['Fashion Inspo', 'Outfit Idea', 'Style Look', 'Fashion Look', 'Outfit Inspiration'];
+            const suffixWords = ['Nail Art', 'Nails', 'Manicure', 'Design', 'Idea'];
             const randomHook = hookWords[Math.floor(Math.random() * hookWords.length)];
             const randomSuffix = suffixWords[Math.floor(Math.random() * suffixWords.length)];
-
             return `${randomHook} ${capitalizeEachWord(baseKeyword)} ${randomSuffix}`;
         }
 
-        function fetchDescriptionTemplate(term, title) {
-            fetch('deskripsi.txt')
-                .then(response => response.text())
-                .then(data => {
-                    const templates = data.split('---').map(t => t.trim()).filter(t => t.length > 0);
-                    if(templates.length > 0) {
-                        const randomTemplate = templates[Math.floor(Math.random() * templates.length)];
-                        let parsedText = processSpintax(randomTemplate);
-                        parsedText = parsedText.replace(/%keyword%/g, `<strong>${capitalizeEachWord(term)}</strong>`);
-                        
-                        const htmlContent = parsedText.split('\n').map(line => `<p>${line}</p>`).join('');
-                        if(detailBody) detailBody.innerHTML = htmlContent;
-                    } else {
-                        fallbackDescription(term);
-                    }
-                })
-                .catch(() => fallbackDescription(term));
+        function buildImageUrl(query, width, height) {
+            return `https://tse1.mm.bing.net/th?q=${encodeURIComponent(query)}&w=${width}&h=${height}&c=7&rs=1&p=0&dpr=1.5&pid=1.7`;
         }
 
-        function fallbackDescription(term) {
-            const spintaxArticleTemplate = `{Discover|Explore} the best <strong>${capitalizeEachWord(term)}</strong> {fashion inspiration|outfit ideas|fashion looks} to {instantly elevate|perfectly transform} your {look|personal style}.`;
-            if(detailBody) detailBody.innerHTML = `<p>${processSpintax(spintaxArticleTemplate)}</p>`;
+        // Gambar + teks alt yang tampil di bawahnya
+        function createFigure(src, altText, lazy) {
+            const figure = document.createElement('figure');
+            const img = document.createElement('img');
+            const caption = document.createElement('figcaption');
+            if (lazy) img.loading = 'lazy';
+            img.alt = altText;
+            img.onerror = () => figure.remove();
+            img.src = src;
+            caption.textContent = altText;
+            // Bingkai seukuran gambar agar tombol Pin menempel di sudut gambar
+            const frame = document.createElement('div');
+            frame.className = 'pin-frame';
+            const pin = document.createElement('a');
+            pin.className = 'pin-button';
+            pin.href = 'https://www.pinterest.com/pin/create/button/?' + new URLSearchParams({
+                url: window.location.href,
+                media: src,
+                description: altText
+            });
+            pin.target = '_blank';
+            pin.rel = 'noopener';
+            pin.setAttribute('aria-label', `Save ${altText} to Pinterest`);
+            pin.textContent = 'Pin it';
+            frame.append(img, pin);
+            figure.append(frame, caption);
+            return figure;
+        }
+
+        // Tombol berlabel jelas menuju link sponsor (link.txt)
+        function createSponsorButton() {
+            const wrapper = document.createElement('div');
+            wrapper.className = 'sponsor-box';
+            const link = document.createElement('a');
+            link.href = 'javascript:void(0)';
+            link.rel = 'sponsored nofollow';
+            link.className = 'redome-link sponsor-button';
+            link.textContent = 'See More Nail Ideas (Sponsored)';
+            wrapper.appendChild(link);
+            return wrapper;
+        }
+
+        function renderArticle(term, templates) {
+            if (!detailBody) return;
+            const variants = ['design ideas', 'close up', 'short nails', 'inspiration'];
+            // Satu artikel dipilih acak; tiap baris adalah satu paragraf
+            const article = templates[Math.floor(Math.random() * templates.length)];
+            const paragraphs = article.split('\n')
+                // Hashtag dibuang agar paragraf artikel bersih
+                .map(line => line.replace(/#[\p{L}\p{N}_]+/gu, '').trim())
+                .filter(line => line.length > 0);
+            detailBody.innerHTML = '';
+
+            paragraphs.forEach((line, index) => {
+                const variant = variants[index % variants.length];
+                const text = processSpintax(line)
+                    .replace(/%keyword%/g, `<strong>${capitalizeEachWord(term)}</strong>`);
+
+                const paragraph = document.createElement('p');
+                paragraph.innerHTML = text;
+
+                const altText = `${capitalizeEachWord(term)} ${capitalizeEachWord(variant)}`;
+                const imageUrl = buildImageUrl(`${term} nail art ${variant}`, 600, 900);
+
+                detailBody.append(paragraph);
+                // Tombol sponsor di bawah paragraf 2 (sebelum gambarnya) dan setelah penutup
+                if (index === 1 || index === paragraphs.length - 1) {
+                    detailBody.append(createSponsorButton());
+                }
+                // 4 paragraf pertama diberi gambar; paragraf penutup tanpa gambar
+                if (index < variants.length) {
+                    detailBody.append(createFigure(imageUrl, altText, true));
+                }
+            });
+        }
+
+        function fetchDescriptionTemplate(term) {
+            fetch('deskripsi.txt')
+                .then(response => {
+                    if (!response.ok) throw new Error('deskripsi.txt not found');
+                    return response.text();
+                })
+                .then(data => {
+                    const templates = data.split('---').map(t => t.trim()).filter(t => t.length > 0);
+                    if (templates.length === 0) throw new Error('deskripsi.txt is empty');
+                    renderArticle(term, templates);
+                })
+                .catch(() => renderArticle(term, fallbackTemplates));
         }
 
         function processSpintax(text) {
@@ -89,8 +202,8 @@ document.addEventListener('DOMContentLoaded', function() {
         }
 
         if (!keyword) {
-            if(detailTitle) detailTitle.textContent = 'Fashion Inspo Not Found';
-            if(detailBody) detailBody.innerHTML = '<p>Sorry, the requested fashion inspiration could not be found. Please return to the <a href="index.html">homepage</a>.</p>';
+            if(detailTitle) detailTitle.textContent = 'Nail Art Not Found';
+            if(detailBody) detailBody.innerHTML = '<p>Sorry, the requested nail design could not be found. Please return to the <a href="index.html">homepage</a>.</p>';
             if (relatedPostsContainer) {
                 relatedPostsContainer.closest('.related-posts-section').style.display = 'none';
             }
@@ -99,18 +212,19 @@ document.addEventListener('DOMContentLoaded', function() {
 
         function populateMainContent(term) {
             const newTitle = generateSeoTitle(term);
-            document.title = `${newTitle} | Fashion Inspo`;
+            document.title = `${newTitle} | Nails Art`;
             if(detailTitle) detailTitle.textContent = newTitle;
             
             // 2:3 Ratio API parameters
-            const queryImage = term + " fashion outfit style inspiration";
-            const mainImageUrl = `https://tse1.mm.bing.net/th?q=${encodeURIComponent(queryImage)}&w=600&h=900&c=7&rs=1&p=0&dpr=1.5&pid=1.7`;
+            const queryImage = term + " nail art manicure nails";
+            const mainImageUrl = buildImageUrl(queryImage, 600, 900);
             
-            // Wrap main image with anchor tag linking to detail.html?q=
-            const keywordForUrl = term.replace(/\s/g, '-').toLowerCase();
-            if(detailImageContainer) detailImageContainer.innerHTML = `<a href="detail.html?q=${encodeURIComponent(keywordForUrl)}"><img src="${mainImageUrl}" alt="${newTitle}" style="width:100%; aspect-ratio:2/3; object-fit:cover; border-radius:8px;"></a>`;
-            
-            fetchDescriptionTemplate(term, newTitle);
+            // MODIFIKASI: Wrap gambar utama dengan class redome-link untuk trigger redirect
+            if (detailImageContainer) {
+                detailImageContainer.replaceChildren(createFigure(mainImageUrl, newTitle, false));
+            }
+
+            fetchDescriptionTemplate(term);
         }
 
         function appendRandomKeywords() {
@@ -136,16 +250,13 @@ document.addEventListener('DOMContentLoaded', function() {
                     selectedKeywords.forEach(relatedTerm => {
                         displayedKeywords.add(relatedTerm.toLowerCase());
                         
-                        const keywordForUrl = relatedTerm.replace(/\s/g, '-').toLowerCase();
-                        const linkUrl = `detail.html?q=${encodeURIComponent(keywordForUrl)}`;
-                        
-                        const queryImage = relatedTerm + " fashion outfit style inspiration";
+                        const queryImage = relatedTerm + " nail art manicure";
                         const imageUrl = `https://tse1.mm.bing.net/th?q=${encodeURIComponent(queryImage)}&w=400&h=600&c=7&rs=1&p=0&dpr=1.5&pid=1.7`;
                         
                         const newRelatedTitle = generateSeoTitle(relatedTerm);
                         
-                        // Added style="display:none;" to content-card-body
-                        const card = `<article class="content-card"><a href="${linkUrl}"><img src="${imageUrl}" alt="${newRelatedTitle}" loading="lazy"><div class="content-card-body" style="display:none;"><h3>${newRelatedTitle}</h3></div></a></article>`;
+                        // MODIFIKASI: Menggunakan class redome-link dan menampilkan teks dari txt (display:none dihapus)
+                        const card = `<article class="content-card"><a href="${detailUrl(relatedTerm)}"><img src="${imageUrl}" alt="${newRelatedTitle}" loading="lazy"><div class="content-card-body"><h3>${capitalizeEachWord(relatedTerm)}</h3></div></a></article>`;
                         
                         if(relatedPostsContainer) relatedPostsContainer.innerHTML += card;
                     });
@@ -155,6 +266,11 @@ document.addEventListener('DOMContentLoaded', function() {
                     console.error('Failed fetching keyword.txt:', error);
                     checkSectionDisplay();
                 });
+        }
+
+        function detailUrl(term) {
+            const slug = term.trim().replace(/\s+/g, '-').toLowerCase();
+            return `detail.html?q=${encodeURIComponent(slug)}`;
         }
 
         function checkSectionDisplay() {
@@ -167,7 +283,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         function generateRelatedPosts(term) {
             const script = document.createElement('script');
-            script.src = `https://suggestqueries.google.com/complete/search?client=youtube&jsonp=handleRelatedSuggest&hl=en&q=${encodeURIComponent(term + " fashion inspiration")}`;
+            script.src = `https://suggestqueries.google.com/complete/search?client=youtube&jsonp=handleRelatedSuggest&hl=en&q=${encodeURIComponent(term + " nail art")}`;
             document.head.appendChild(script);
             script.onload = () => script.remove();
             script.onerror = () => {
@@ -185,7 +301,7 @@ document.addEventListener('DOMContentLoaded', function() {
             if (suggestions && suggestions.length > 0) {
                 suggestions.forEach(item => {
                     const relatedTerm = typeof item === 'string' ? item : item[0];
-                    let cleanTerm = relatedTerm ? relatedTerm.replace(/fashion|inspo|outfit|style/gi, '').trim() : '';
+                    let cleanTerm = relatedTerm ? relatedTerm.replace(/nail art|nails|manicure/gi, '').trim() : '';
                     if (!cleanTerm) cleanTerm = relatedTerm;
                     const termLower = cleanTerm.toLowerCase();
                     
@@ -194,20 +310,18 @@ document.addEventListener('DOMContentLoaded', function() {
                     displayedKeywords.add(termLower);
                     relatedCount++;
                     
-                    const keywordForUrl = cleanTerm.replace(/\s/g, '-').toLowerCase();
-                    const linkUrl = `detail.html?q=${encodeURIComponent(keywordForUrl)}`;
-                    
-                    const queryImage = cleanTerm + " fashion outfit style inspiration";
+                    const queryImage = cleanTerm + " nail art manicure nails";
                     const imageUrl = `https://tse1.mm.bing.net/th?q=${encodeURIComponent(queryImage)}&w=400&h=600&c=7&rs=1&p=0&dpr=1.5&pid=1.7`;
                     
                     const newRelatedTitle = generateSeoTitle(cleanTerm);
                     
-                    // Added style="display:none;" to content-card-body
-                    const card = `<article class="content-card"><a href="${linkUrl}"><img src="${imageUrl}" alt="${newRelatedTitle}" loading="lazy"><div class="content-card-body" style="display:none;"><h3>${newRelatedTitle}</h3></div></a></article>`;
+                    // MODIFIKASI: Menggunakan class redome-link dan menampilkan teks original dari bawaan API (cleanTerm)
+                    const card = `<article class="content-card"><a href="${detailUrl(cleanTerm)}"><img src="${imageUrl}" alt="${newRelatedTitle}" loading="lazy"><div class="content-card-body"><h3>${capitalizeEachWord(cleanTerm)}</h3></div></a></article>`;
                     
                     if(relatedPostsContainer) relatedPostsContainer.innerHTML += card;
                 });
             }
+            
             appendRandomKeywords();
         };
 
